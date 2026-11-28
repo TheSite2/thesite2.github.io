@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Phone Webcam</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,sans-serif}
+body{margin:0;background:#111827;color:#f3f4f6;display:grid;min-height:100vh;place-items:center}
+main{width:min(900px,94vw);padding:24px 0}
+h1{font-size:1.6rem;margin:0 0 6px}
+p{color:#aab4c5}
+video{display:block;width:100%;max-height:65vh;object-fit:contain;background:#05070b;border-radius:14px;margin:18px 0}
+.controls{display:flex;gap:10px;flex-wrap:wrap}
+button,select{background:#263449;color:white;border:1px solid #43536a;border-radius:9px;padding:11px 15px;font:inherit}
+button.primary{background:#2563eb;border-color:#2563eb}
+#status{margin-top:14px;font-size:.95rem;color:#9ca3af}
+</style>
+</head>
+<body>
+<main>
+  <h1>Phone Webcam</h1>
+  <p>Open this page on your phone, allow camera access, then press Start broadcasting.</p>
+  <video id="preview" autoplay playsinline muted></video>
+  <div class="controls">
+    <select id="camera" aria-label="Camera">
+      <option value="environment">Back camera</option>
+      <option value="user">Front camera</option>
+    </select>
+    <button class="primary" id="start">Start broadcasting</button>
+    <button id="stop" disabled>Stop</button>
+  </div>
+  <div id="status">Not broadcasting.</div>
+</main>
+<script>
+const video = document.querySelector("#preview");
+const statusEl = document.querySelector("#status");
+const startBtn = document.querySelector("#start");
+const stopBtn = document.querySelector("#stop");
+const cameraSelect = document.querySelector("#camera");
+let stream = null;
+let timer = null;
+let sending = false;
+let canvas = document.createElement("canvas");
+canvas.width = 1280;
+canvas.height = 720;
+const ctx = canvas.getContext("2d", {alpha:false});
+
+async function sendFrame() {
+  if (!stream || !video.videoWidth || sending) return;
+  sending = true;
+  try {
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", 0.78));
+    if (blob) {
+      const response = await fetch("/frame", {method:"POST", body:blob, cache:"no-store"});
+      if (!response.ok) throw new Error("Server rejected a frame");
+    }
+  } catch (err) {
+    statusEl.textContent = "Broadcast error: " + err.message;
+  } finally {
+    sending = false;
+  }
+}
+
+async function start() {
+  try {
+    if (stream) stop();
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio:false,
+      video:{facingMode:{ideal:cameraSelect.value},width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30,max:30}}
+    });
+    video.srcObject = stream;
+    await video.play();
+    timer = setInterval(sendFrame, 1000/20);
+    startBtn.disabled = true;
+    stopBtn.disabled = false;
+    cameraSelect.disabled = true;
+    statusEl.textContent = "Broadcasting to the Python program…";
+  } catch (err) {
+    statusEl.textContent = "Camera error: " + err.message + ". Use HTTPS or localhost and allow camera permission.";
+  }
+}
+
+function stop() {
+  if (timer) clearInterval(timer);
+  timer = null;
+  if (stream) stream.getTracks().forEach(track => track.stop());
+  stream = null;
+  video.srcObject = null;
+  sending = false;
+  startBtn.disabled = false;
+  stopBtn.disabled = true;
+  cameraSelect.disabled = false;
+  statusEl.textContent = "Not broadcasting.";
+}
+
+startBtn.addEventListener("click", start);
+stopBtn.addEventListener("click", stop);
+cameraSelect.addEventListener("change", () => { if (stream) start(); });
+window.addEventListener("beforeunload", stop);
+</script>
+</body>
+</html>
